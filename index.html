@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1f4fb8">
+<title>حل‌یار ریاضی</title>
+<link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;800&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/11.8.0/math.min.js"></script>
+<style>
+:root{color-scheme:light;--bg:#f7faf9;--grid:#dbe9e6;--card:#fff;--ink:#14233b;--line:#b9cdca;--accent:#1f4fb8;--on:#fff}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1b22;--grid:#1a2d36;--card:#152630;--ink:#e4eef2;--line:#35505c;--accent:#8fb4ff;--on:#0b1620}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;color:var(--ink);font-family:Vazirmatn,Tahoma,sans-serif;line-height:1.8;background:var(--bg) linear-gradient(var(--grid) 1px,transparent 1px) 0 0/22px 22px;background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px)}
+main{max-width:34rem;margin:auto;padding:1rem}
+h1{font-weight:800;margin:.5rem 0 1rem}
+textarea,select,input,button{width:100%;font:inherit;padding:.6rem .8rem;border-radius:.5rem;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+label{display:block;margin-top:.7rem}
+button{margin-top:1rem;background:var(--accent);color:var(--on);border:0;font-weight:800;cursor:pointer}
+#out div{background:var(--card);border-right:4px solid var(--accent);padding:.5rem .8rem;margin-top:.7rem}
+.m{direction:ltr;text-align:left;unicode-bidi:plaintext;white-space:pre-wrap;margin:.2rem 0;font-size:1.1rem}
+h2{font-size:1.1rem;margin:1.5rem 0 .5rem}
+summary{cursor:pointer;margin-top:.7rem}
+#ai-out{white-space:pre-wrap;unicode-bidi:plaintext;margin-top:.7rem}
+</style>
+</head>
+<body>
+<main>
+<h1>حل‌یار ریاضی</h1>
+<h2>سؤالت را بنویس یا از آن عکس بده</h2>
+<textarea id="q" rows="4" aria-label="صورت سؤال" placeholder="مثلاً: در پرتاب دو تاس، احتمال اینکه مجموع ۷ شود چقدر است؟"></textarea>
+<label>عکس سؤال (اختیاری)<input type="file" id="photo" accept="image/*"></label>
+<button type="button" id="ask">حل با هوش مصنوعی</button>
+<div id="ai-out" aria-live="polite"></div>
+<p><small>جواب هوش مصنوعی ممکن است اشتباه باشد؛ مراحل را بررسی کن.</small></p>
+<details><summary>تنظیمات اتصال</summary>
+<label>آدرس API (سازگار با OpenAI)<input id="api" dir="ltr"></label>
+<label>نام مدل (برای عکس باید تصویر را بفهمد)<input id="model" dir="ltr"></label>
+<label>کلید API<input id="key" type="password" dir="ltr"></label>
+</details>
+<h2>حل سریع بدون هوش مصنوعی</h2>
+<select id="tool" aria-label="نوع مسئله"></select>
+<div id="fields"></div>
+<button type="button" id="go">حل کن</button>
+<section id="out" aria-live="polite"></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+// تبدیل ارقام و نمادهای فارسی به فرمت قابل محاسبه
+const norm=s=>s.replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+ .replace(/٫/g,'.').replace(/،/g,',').replace(/×/g,'*').replace(/÷/g,'/').replace(/−/g,'-')
+ .replace(/π/g,'pi').replace(/√(\d+(\.\d+)?|x)/g,'sqrt($1)').replace(/√/g,'sqrt').trim();
+// log یعنی مبنای ۱۰ و ln یعنی لگاریتم طبیعی
+const expr=s=>norm(s).replace(/\blog\((?![^()]*,)/g,'log10(').replace(/\bln\(/g,'log(');
+const num=s=>{const v=math.evaluate(expr(s));if(typeof v!=='number'||!isFinite(v))throw Error('عدد نامعتبر: '+s);return v};
+const int=s=>{const v=num(s);if(!Number.isInteger(v))throw Error('مقدار باید عدد صحیح باشد');return v};
+const fmt=v=>String(+v.toFixed(4));
+const fn=s=>{const c=math.compile(expr(s));return x=>{const y=c.evaluate({x});return typeof y==='number'?y:NaN}};
+
+// برای افزودن مبحث جدید: [نام، ورودی‌ها، تابع حل]
+const TOOLS=[
+['معادله درجه دوم',[['a','1'],['b','-5'],['c','6']],v=>{
+ const [a,b,c]=v.map(num);
+ if(a===0)throw Error('ضریب a نباید صفر باشد');
+ const D=b*b-4*a*c;
+ const s=[['معادله',`(${fmt(a)})x² + (${fmt(b)})x + (${fmt(c)}) = 0`],['دلتا',`Δ = b² - 4ac = ${fmt(D)}`]];
+ if(D<0)return [...s,['معادله ریشه‌ی حقیقی ندارد','Δ < 0']];
+ const x1=(-b+Math.sqrt(D))/(2*a),x2=(-b-Math.sqrt(D))/(2*a);
+ s.push(['فرمول ریشه‌ها',`x = (${fmt(-b)} ± √${fmt(D)}) / (${fmt(2*a)})`]);
+ s.push(D===0?['ریشه‌ی مضاعف',`x = ${fmt(x1)}`]:['ریشه‌ها',`x₁ = ${fmt(x1)}\nx₂ = ${fmt(x2)}`]);
+ return [...s,['رأس سهمی',`(${fmt(-b/(2*a))} , ${fmt(-D/(4*a))})`]];
+}],
+['دستگاه دو معادله ax + by = c',[['a₁','2'],['b₁','1'],['c₁','5'],['a₂','1'],['b₂','-1'],['c₂','1']],v=>{
+ const [a,b,c,d,e,f]=v.map(num),D=a*e-d*b,Dx=c*e-f*b,Dy=a*f-d*c;
+ const s=[['دترمینان‌ها',`D = ${fmt(D)}\nDx = ${fmt(Dx)}\nDy = ${fmt(Dy)}`]];
+ if(Math.abs(D)<1e-12)return [...s,[Dx||Dy?'دستگاه جواب ندارد':'دستگاه بی‌شمار جواب دارد','D = 0']];
+ return [...s,['جواب (روش کرامر)',`x = Dx/D = ${fmt(Dx/D)}\ny = Dy/D = ${fmt(Dy/D)}`]];
+}],
+['مشتق و خط مماس',[['تابع f(x)','x^3 - 3x^2 + 2'],['نقطه x₀ (اختیاری)','1']],([F,X])=>{
+ const d=math.derivative(expr(F),'x');
+ const s=[['تابع مشتق',`f'(x) = ${d.toString().replace(/\blog\(/g,'ln(')}`]];
+ if(norm(X)){
+  const x=num(X),y=fn(F)(x),m=d.evaluate({x});
+  if(!Number.isFinite(y)||!Number.isFinite(m))throw Error('تابع یا مشتق در این نقطه تعریف نشده است');
+  s.push(['مقدار در نقطه',`f(${fmt(x)}) = ${fmt(y)}\nf'(${fmt(x)}) = ${fmt(m)}`],['خط مماس',`y = ${fmt(m)}(x - (${fmt(x)})) + (${fmt(y)})`]);
+ }
+ return s;
+}],
+['حد تابع',[['تابع f(x)','(x^2 - 4)/(x - 2)'],['x به چه مقداری میل می‌کند؟ (عدد، inf یا -inf)','2']],([F,A])=>{
+ const f=fn(F),t=norm(A).replace('∞','inf');
+ const side=xs=>{const [,p,q]=xs.map(f);
+  if(Math.abs(q)>100&&Math.abs(q)>2*Math.abs(p))return q>0?Infinity:-Infinity;
+  return Math.abs(q-p)<0.01*(1+Math.abs(q))?q:NaN};
+ const txt=v=>Number.isNaN(v)?'?':v===Infinity?'+∞':v===-Infinity?'-∞':String(+v.toFixed(3));
+ if(/^[+-]?inf$/.test(t)){const k=t[0]==='-'?-1:1;
+  return [['حد در بی‌نهایت (تقریب عددی؛ ? یعنی نامشخص)',txt(side([1e3,1e4,1e5].map(x=>k*x)))]]}
+ const a=num(A),hs=[1e-3,1e-4,1e-5],L=side(hs.map(h=>a-h)),R=side(hs.map(h=>a+h));
+ const same=L===R||Math.abs(L-R)<0.01*(1+Math.abs(R));
+ return [['حد چپ و راست (تقریب عددی)',`x→a⁻ : ${txt(L)}\nx→a⁺ : ${txt(R)}`],
+  same?['حد تابع',txt(R)]:['نتیجه','حد وجود ندارد یا با روش عددی مشخص نشد']];
+}],
+['دنباله حسابی',[['جمله اول a₁','3'],['قدر نسبت d','4'],['n','10']],([A,d,N])=>{
+ const a=num(A),r=num(d),n=int(N),an=a+(n-1)*r;
+ return [['جمله‌ی nام',`aₙ = a₁ + (n-1)d = ${fmt(an)}`],['مجموع n جمله',`Sₙ = n(a₁+aₙ)/2 = ${fmt(n*(a+an)/2)}`]];
+}],
+['دنباله هندسی',[['جمله اول a₁','2'],['قدر نسبت r','3'],['n','5']],([A,R,N])=>{
+ const a=num(A),r=num(R),n=int(N);
+ return [['جمله‌ی nام',`aₙ = a₁·rⁿ⁻¹ = ${fmt(a*r**(n-1))}`],['مجموع n جمله',`Sₙ = ${fmt(r===1?n*a:a*(r**n-1)/(r-1))}`]];
+}],
+['جایگشت و ترکیب',[['n','6'],['r','2']],([N,R])=>{
+ const n=int(N),r=int(R);
+ if(r<0||r>n||n>1000)throw Error('باید 0 ≤ r ≤ n ≤ 1000 باشد');
+ let P=1n,F=1n;for(let i=0;i<r;i++){P*=BigInt(n-i);F*=BigInt(i+1)}
+ return [['جایگشت r تایی',`P(n,r) = n!/(n-r)! = ${P}`],['ترکیب',`C(n,r) = P(n,r)/r! = ${P/F}`]];
+}],
+['آمار: میانگین و واریانس',[['داده‌ها (با ویرگول جدا کنید)','12, 15, 17, 18, 20']],([T])=>{
+ const x=norm(T).split(/[,\s]+/).filter(Boolean).map(num).sort((a,b)=>a-b),n=x.length;
+ if(!n)throw Error('حداقل یک داده وارد کنید');
+ const mean=x.reduce((s,v)=>s+v,0)/n,med=(x[(n-1)>>1]+x[n>>1])/2;
+ const v=x.reduce((s,t)=>s+(t-mean)**2,0)/n,sd=Math.sqrt(v);
+ return [['میانگین',fmt(mean)],['میانه',fmt(med)],['واریانس و انحراف معیار',`σ² = ${fmt(v)}\nσ = ${fmt(sd)}`],
+  ['ضریب تغییرات',mean?`CV = σ / x̄ = ${fmt(sd/mean)}`:'تعریف نشده']];
+}],
+['ماشین‌حساب (مثلثات، لگاریتم، رادیکال)',[['عبارت','sin(30 deg) + log(100) + √16']],([E])=>[
+ ['حاصل (برای زاویه بر حسب درجه بنویسید deg)',math.format(math.evaluate(expr(E)),{precision:10})]]]
+];
+
+const sel=$('tool'),box=$('fields'),out=$('out');
+TOOLS.forEach((t,i)=>sel.add(new Option(t[0],i)));
+function render(){
+ box.textContent='';out.textContent='';
+ TOOLS[sel.value][1].forEach(([label,value])=>{
+  const l=document.createElement('label'),i=document.createElement('input');
+  i.value=value;i.dir='ltr';i.onkeydown=e=>{if(e.key==='Enter')solve()};
+  l.append(label,i);box.append(l);
+ });
+}
+function solve(){
+ out.textContent='';let steps;
+ try{steps=TOOLS[sel.value][2]([...box.querySelectorAll('input')].map(i=>i.value))}
+ catch(err){steps=[['ورودی را بررسی کنید',err.message]]}
+ steps.forEach(([title,value])=>{
+  const d=document.createElement('div'),b=document.createElement('b'),p=document.createElement('p');
+  b.textContent=title;p.textContent=value;p.className='m';d.append(b,p);out.append(d);
+ });
+}
+sel.onchange=render;$('go').onclick=solve;render();
+</script>
+<script>
+// برای اینکه هر بار وارد نکنی، اینجا بنویس. کلید را در نسخه‌ی عمومی برنامه نگذار.
+const CONFIG={api:'https://api.openai.com/v1',model:'',key:''};
+// تنظیمات فقط روی همین گوشی ذخیره می‌شود
+for(const k in CONFIG){
+ try{$(k).value=localStorage.getItem(k)||CONFIG[k]}catch{$(k).value=CONFIG[k]}
+ $(k).onchange=()=>{try{localStorage.setItem(k,$(k).value)}catch{}};
+}
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+
+const SYSTEM='تو معلم ریاضی متوسطه دوم در ایران هستی. مسئله را به فارسی، مرحله‌به‌مرحله و با روش کتاب درسی حل کن. LaTeX و Markdown ننویس؛ فرمول‌ها را با نمادهای ساده بنویس. اگر صورت سؤال ناقص یا ناخواناست، حدس نزن و بپرس. در پایان جواب نهایی را جدا بنویس.';
+
+// کوچک کردن عکس پیش از ارسال
+async function toDataURL(file){
+ const img=await createImageBitmap(file);
+ const k=Math.min(1,1600/Math.max(img.width,img.height));
+ const c=document.createElement('canvas');
+ c.width=img.width*k;c.height=img.height*k;
+ const g=c.getContext('2d');
+ g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);
+ g.drawImage(img,0,0,c.width,c.height);
+ return c.toDataURL('image/jpeg',0.85);
+}
+
+$('ask').onclick=async()=>{
+ const text=$('q').value.trim(),file=$('photo').files[0],res=$('ai-out');
+ const [api,model,key]=['api','model','key'].map(id=>$(id).value.trim());
+ if(!text&&!file){res.textContent='سؤال را بنویس یا یک عکس انتخاب کن.';return}
+ if(!api||!model||!key){res.textContent='اول «تنظیمات اتصال» را کامل کن.';return}
+ $('ask').disabled=true;res.textContent='در حال حل کردن...';
+ try{
+  const content=[{type:'text',text:text||'مسئله‌ی داخل عکس را حل کن.'}];
+  if(file)content.push({type:'image_url',image_url:{url:await toDataURL(file)}});
+  const r=await fetch(api.replace(/\/+$/,'')+'/chat/completions',{method:'POST',
+   headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},
+   body:JSON.stringify({model,messages:[{role:'system',content:SYSTEM},{role:'user',content}]})});
+  if(!r.ok)throw Error('کد '+r.status+'\n'+(await r.text()).slice(0,300));
+  res.textContent=(await r.json()).choices[0].message.content;
+ }catch(e){res.textContent='خطا: '+e.message}
+ $('ask').disabled=false;
+};
+</script>
+</body>
+</html>
